@@ -1,0 +1,64 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: pasco_db
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-pasco_db}
+      POSTGRES_USER: ${POSTGRES_USER:-pasco_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pasco_password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pasco_user} -d ${POSTGRES_DB:-pasco_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: pasco_backend
+    restart: always
+    command: >
+      sh -c "python manage.py migrate &&
+             python manage.py collectstatic --noinput &&
+             python manage.py seed_data &&
+             gunicorn pasco_backend.wsgi:application --bind 0.0.0.0:8000"
+    environment:
+      - DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY:-change-me-in-production-secret-key}
+      - DJANGO_DEBUG=${DJANGO_DEBUG:-False}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-*}
+      - DB_ENGINE=django.db.backends.postgresql
+      - DB_NAME=${POSTGRES_DB:-pasco_db}
+      - DB_USER=${POSTGRES_USER:-pasco_user}
+      - DB_PASSWORD=${POSTGRES_PASSWORD:-pasco_password}
+      - DB_HOST=db
+      - DB_PORT=5432
+    volumes:
+      - media_data:/app/media
+      - static_data:/app/staticfiles
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        API_URL: ${API_URL:-http://127.0.0.1:8000/api}
+    container_name: pasco_frontend
+    restart: always
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  media_data:
+  static_data:
